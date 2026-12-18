@@ -1,0 +1,474 @@
+services:
+  app:
+    build: .
+    environment:
+      DB_PATH: /data/ecommerce.db
+      SEED_FILE: /app/seed.sql
+      PROMETHEUS_URL: http://prometheus:9090
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY obrigatoria}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_PUBLIC_URL: ${PUBLIC_AUTH_URL:-http://127.0.0.1:8085}
+      KEYCLOAK_REALM: mercadogo-internal
+      KEYCLOAK_CLIENT_ID: mercadogo-admin
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET obrigatoria}
+      KEYCLOAK_REDIRECT_URI: ${KEYCLOAK_REDIRECT_URI:-http://127.0.0.1:8080/auth/admin/callback}
+      DASHBOARD_PUBLIC_URL: ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:8081}
+      PUBLIC_DASHBOARD_URL: ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:8081}
+      PUBLIC_SHOP_URL: ${PUBLIC_SHOP_URL:-http://127.0.0.1:8080}
+      PUBLIC_GRAFANA_URL: ${PUBLIC_GRAFANA_URL:-http://127.0.0.1:3000}
+      PUBLIC_AUTH_URL: ${PUBLIC_AUTH_URL:-http://127.0.0.1:8085}
+      # Rota interna de lentidão controlada para o cenário de demonstração (exige o token interno).
+      LAB_FAULTS_ENABLED: ${LAB_FAULTS_ENABLED:-true}
+    volumes:
+      - app_data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      - keycloak
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    networks:
+      - default
+      - purple_internal
+      - nav_cdp
+    environment:
+      PORT: 8081
+      NAVEGADOR_CDP_URL: http://navegador:9222
+      DATABASE_URL: postgres://dashboard:${DASHBOARD_DB_PASSWORD:?DASHBOARD_DB_PASSWORD obrigatoria}@dashboard_db:5432/dashboard?sslmode=disable
+      PROMETHEUS_URL: http://prometheus:9090
+      STORE_URL: http://app:8080
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY obrigatoria}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      KEYCLOAK_PUBLIC_URL: ${PUBLIC_AUTH_URL:-http://127.0.0.1:8085}
+      KEYCLOAK_REALM: mercadogo-internal
+      KEYCLOAK_CLIENT_ID: dashboard-app
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_DASHBOARD_CLIENT_SECRET:?KEYCLOAK_DASHBOARD_CLIENT_SECRET obrigatoria}
+      KEYCLOAK_REDIRECT_URI: ${KEYCLOAK_REDIRECT_URI:-http://127.0.0.1:8081/auth/callback}
+      DASHBOARD_PUBLIC_URL: ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:8081}
+      PUBLIC_DASHBOARD_URL: ${PUBLIC_DASHBOARD_URL:-http://127.0.0.1:8081}
+      PUBLIC_SHOP_URL: ${PUBLIC_SHOP_URL:-http://127.0.0.1:8080}
+      PUBLIC_GRAFANA_URL: ${PUBLIC_GRAFANA_URL:-http://127.0.0.1:3000}
+      PUBLIC_AUTH_URL: ${PUBLIC_AUTH_URL:-http://127.0.0.1:8085}
+      DASHBOARD_SESSION_TTL: ${DASHBOARD_SESSION_TTL:-1h}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY obrigatoria}
+      INSECURE_WEBHOOK_URLS: ${INSECURE_WEBHOOK_URLS:-false}
+      # Envio de e-mail (Sistema > Integrações): desligado enquanto SMTP_HOST, SMTP_USERNAME e SMTP_PASSWORD estiverem vazios.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      TRIAGE_IGNORED_ENDPOINTS: ${TRIAGE_IGNORED_ENDPOINTS:-WORKSTATION 100,WORKSTATION100}
+      TRIAGE_AUTO_DECISION_ENABLED: ${TRIAGE_AUTO_DECISION_ENABLED:-false}
+      GOVERNANCE_DEMO_RISKS: ${GOVERNANCE_DEMO_RISKS:-false}
+      # Sal da pseudonimização de conta/IP (fatias 4 e 19). Definido só no .env pelo dono; sem ele grava "redigido".
+      ACTOR_PSEUDONYM_SALT: ${ACTOR_PSEUDONYM_SALT:-}
+      # Sentinela (agente N1) em modo sombra: só sugere, nunca altera casos.
+      # Usa a chave OpenRouter do Gopher AI; telemetria mascarada antes do envio.
+      SENTINELA_ENABLED: ${SENTINELA_ENABLED:-true}
+      AI_INTERNAL_DOMAINS: ${AI_INTERNAL_DOMAINS:-}
+      # Decisão de 16/10: os modelos gratuitos do OpenRouter só respondem se permitirmos que o
+      # fornecedor use os prompts para treinamento. Aceito temporariamente (prompts saem mascarados).
+      # O padrão no código é "deny". Com Ollama local (modelo ollama/*) nada é enviado para fora.
+      AI_DATA_COLLECTION: ${AI_DATA_COLLECTION:-allow}
+      AI_ALLOWED_MODELS: ${AI_ALLOWED_MODELS:-}
+      # Ollama local (notebook da rede), usado quando o modelo configurado for ollama/*.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      # Fixa o modelo do Sentinela sem depender da chave salva no Gopher (ex.: ollama/llama3.2).
+      SENTINELA_MODEL: ${SENTINELA_MODEL:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-}
+      # Cota ÚNICA de IA (Gopher + agentes), janela móvel de 24h. Rotinas param antes da reserva
+      # das perguntas humanas. 0 = limite não informado (sem bloqueio local, estado "unknown").
+      AI_DAILY_CALL_LIMIT: ${AI_DAILY_CALL_LIMIT:-50}
+      AI_HUMAN_RESERVE: ${AI_HUMAN_RESERVE:-5}
+      # Zelador (saúde de fontes, sem IA): nasce desligado; liga via POST /api/v1/agents/zelador/enable.
+      ZELADOR_COOLDOWN: ${ZELADOR_COOLDOWN:-30m}
+      # Relator (resumo de turno, rascunho apenas): desligado por padrão. Ligar exige também o operador
+      # no Time, após teste de conectividade. Nunca publica nem envia o rascunho.
+      RELATOR_ENABLED: ${RELATOR_ENABLED:-false}
+      # Chat contextual do Sentinela (privado, só sugere): desligado por padrão; exige também o Sentinela habilitado.
+      AGENT_CHAT_ENABLED: ${AGENT_CHAT_ENABLED:-false}
+      # Navegador isolado (fatia 4b): kill switch global, desligado por padrão.
+      BROWSER_ISOLATED_ENABLED: ${BROWSER_ISOLATED_ENABLED:-false}
+      IOC_AUTO_INCIDENT: ${IOC_AUTO_INCIDENT:-true}
+      AUTO_ASSIGN_ENABLED: ${AUTO_ASSIGN_ENABLED:-true}
+      THREAT_FEED_REFRESH: ${THREAT_FEED_REFRESH:-1h}
+      S1_RESOLVED_LOOKBACK: ${S1_RESOLVED_LOOKBACK:-168h}
+      S1_STAR_LOOKBACK: ${S1_STAR_LOOKBACK:-168h}
+      SS_ALERT_LOOKBACK: ${SS_ALERT_LOOKBACK:-168h}
+      PURPLE_MCP_ENABLED: ${PURPLE_MCP_ENABLED:-true}
+      PURPLE_MCP_URL: ${PURPLE_MCP_URL:-http://purple_mcp:8000/mcp}
+      MALWAREBAZAAR_API_KEY: ${MALWAREBAZAAR_API_KEY:-}
+      OTX_API_KEY: ${OTX_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      # Guardas internas por hora. O MalwareBazaar usa Fair Use dinâmico;
+      # o OTX parte de 50% da última franquia oficial publicada (10.000/h).
+      MALWAREBAZAAR_HOURLY_LIMIT: ${MALWAREBAZAAR_HOURLY_LIMIT:-300}
+      OTX_HOURLY_LIMIT: ${OTX_HOURLY_LIMIT:-5000}
+      # V24b: recibo do último backup (gravado por scripts/verify_backup.sh no host) e receptor
+      # interno de alertas do Alertmanager (porta 8082: sem porta publicada, fora do Caddy).
+      BACKUP_STATUS_DIR: /run/mercadogo/backup-status
+      INFRA_ALERTS_LISTEN: ":8082"
+      # V241a: segredo compartilhado com o Alertmanager (Authorization: Bearer). Gerado pelo deploy.sh em
+      # run/alert-webhook/token, fora do git; sem o arquivo o receptor recusa tudo com 401.
+      INFRA_ALERTS_TOKEN_FILE: /run/mercadogo/alert-webhook/token
+      # IA3: sites próprios dos bots para a saída do navegador (o serviço saida lê o mesmo volume, só leitura).
+      NAV_SITES_FILE: /run/mercadogo/nav-sites/sites.txt
+    volumes:
+      - ./run/backup-status:/run/mercadogo/backup-status:ro
+      - ./run/alert-webhook:/run/mercadogo/alert-webhook:ro
+      - nav_sites:/run/mercadogo/nav-sites
+    ports:
+      - "127.0.0.1:8081:8081"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    depends_on:
+      dashboard_db:
+        condition: service_healthy
+      keycloak_bootstrap:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      app:
+        condition: service_started
+
+  # Simulador de clientes para a demonstração. Fica fora do "up" padrão:
+  #   docker compose --profile demo up -d shopper   (liga)
+  #   docker compose stop shopper                    (desliga)
+  # Todo o tráfego sai marcado com X-Lab-Simulation: 1 (origin="simulation" nas métricas).
+  shopper:
+    build:
+      context: .
+      dockerfile: Dockerfile.shopper
+    profiles: ["demo"]
+    environment:
+      STORE_URL: http://app:8080
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?INTERNAL_API_KEY obrigatoria}
+      SHOPPER_INTERVAL: ${SHOPPER_INTERVAL:-15s}
+      SHOPPER_CUSTOMERS: ${SHOPPER_CUSTOMERS:-150}
+    mem_limit: 64m
+    restart: unless-stopped
+    depends_on:
+      - app
+
+  purple_mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.purple-mcp
+    # As ferramentas do MCP não têm autenticação. Isolamento por rede:
+    #   purple_internal (internal: true): só dashboard e sidecar — único caminho até o MCP;
+    #   purple_egress: só o sidecar — saída HTTPS para o console SentinelOne.
+    # Nenhum outro serviço do Compose alcança o sidecar e nenhuma porta é publicada.
+    networks:
+      - purple_internal
+      - purple_egress
+    environment:
+      PURPLEMCP_CONSOLE_BASE_URL: ${PURPLEMCP_CONSOLE_BASE_URL:?PURPLEMCP_CONSOLE_BASE_URL obrigatoria}
+      PURPLEMCP_CONSOLE_TOKEN: ${PURPLEMCP_CONSOLE_TOKEN:?PURPLEMCP_CONSOLE_TOKEN obrigatoria}
+    mem_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # Navegador isolado (fatia 4b.2). Sem ports. Só enxerga o `saida` (nav_proxy) e só o dashboard
+  # o enxerga (nav_cdp); ambas internal: true, então não há rota direta para a internet nem para
+  # dashboard_db, keycloak ou app. O contêiner fica ligado e ocioso (Chrome sem abas); o Go fecha os contextos.
+  navegador:
+    image: chromedp/headless-shell:156.0.8078.48@sha256:3da74b0945e4f80f00f0310bcda9f76cee283539ebd200a053a7bebf3de89423
+    platform: linux/arm64
+    # run.sh já fixa --remote-debugging-address=0.0.0.0 e a porta 9222 (via socat); repeti-las duplicaria o listener.
+    # IA-0c: sem --no-sandbox e sem root. Entrypoint próprio (run.sh da imagem fixa --no-sandbox) e perfil
+    # seccomp que só acrescenta clone/clone3/unshare/chroot ao padrão do Docker, para o sandbox de namespaces do
+    # Chromium. Sem SYS_ADMIN, sem privileged; cap_drop ALL e no-new-privileges continuam.
+    user: "65534:65534"
+    entrypoint: ["/bin/bash", "/etc/navegador/run.sh"]
+    command:
+      - --proxy-server=http://saida:3128
+      - --proxy-bypass-list=<-loopback>
+    volumes:
+      - ./deploy/navegador/run.sh:/etc/navegador/run.sh:ro
+    networks:
+      - nav_cdp
+      - nav_proxy
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m,uid=65534,gid=65534,mode=1700
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/navegador/chrome-seccomp.json
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9222"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      - saida
+    restart: unless-stopped
+
+  # Proxy de saída do navegador: CONNECT 443 só para a allowlist de deploy/navegador/squid.conf.
+  saida:
+    image: ubuntu/squid:6.6-24.04_edge@sha256:8a3baed477e2c282ab8aa5edad442f69873246964f225c5c2ae8364b6610963c
+    platform: linux/arm64
+    user: "13:13"
+    # IA3: saida.sh gera o squid.conf e relê a lista de sites dos bots quando ela muda (SIGHUP).
+    entrypoint: ["sh", "/etc/squid/saida.sh"]
+    environment:
+      SHOP_HOST: shop.${PUBLIC_IP:-127.0.0.1}.sslip.io
+    volumes:
+      - ./deploy/navegador/squid.conf:/etc/squid/squid.tpl:ro
+      - ./deploy/navegador/saida.sh:/etc/squid/saida.sh:ro
+      - nav_sites:/etc/squid/dyn:ro
+    networks:
+      - nav_proxy
+      - nav_egress
+    mem_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/run/squid:rw,noexec,nosuid,size=4m
+      - /var/spool/squid:rw,noexec,nosuid,size=4m
+      - /var/log/squid:rw,noexec,nosuid,size=4m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  dashboard_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: dashboard
+      POSTGRES_USER: dashboard
+      POSTGRES_PASSWORD: ${DASHBOARD_DB_PASSWORD:?DASHBOARD_DB_PASSWORD obrigatoria}
+    volumes:
+      - dashboard_db_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dashboard -d dashboard"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1.3
+    command: start-dev --import-realm
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD obrigatoria}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak_db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD obrigatoria}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
+      KC_HTTP_PORT: 8080
+    volumes:
+      - ./keycloak/realm-internal-export.json:/opt/keycloak/data/import/realm-internal-export.json:ro
+      - ./keycloak/themes:/opt/keycloak/themes:ro
+      - keycloak_data:/opt/keycloak/data
+    ports:
+      - "127.0.0.1:8085:8080"
+    mem_limit: 1024m
+    depends_on:
+      keycloak_db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  keycloak_bootstrap:
+    image: python:3.12-alpine
+    restart: on-failure:3
+    depends_on:
+      keycloak:
+        condition: service_started
+    volumes:
+      - ./scripts/bootstrap_keycloak.py:/bootstrap.py:ro
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: mercadogo-internal
+      KEYCLOAK_ADMIN_USER: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD obrigatoria}
+      KEYCLOAK_DASHBOARD_CLIENT_SECRET: ${KEYCLOAK_DASHBOARD_CLIENT_SECRET:?KEYCLOAK_DASHBOARD_CLIENT_SECRET obrigatoria}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:?KEYCLOAK_ADMIN_CLIENT_SECRET obrigatoria}
+      KEYCLOAK_GRAFANA_CLIENT_SECRET: ${KEYCLOAK_GRAFANA_CLIENT_SECRET:?KEYCLOAK_GRAFANA_CLIENT_SECRET obrigatoria}
+      BOOTSTRAP_DEMO_USERS: ${BOOTSTRAP_DEMO_USERS:-false}
+      KEYCLOAK_ADMIN_USER_PASSWORD: ${KEYCLOAK_ADMIN_USER_PASSWORD:-}
+      KEYCLOAK_AUDITOR_USER_PASSWORD: ${KEYCLOAK_AUDITOR_USER_PASSWORD:-}
+      BOOTSTRAP_TECHNICIANS: ${BOOTSTRAP_TECHNICIANS:-false}
+      KEYCLOAK_TECHNICIAN_INITIAL_PASSWORD: ${KEYCLOAK_TECHNICIAN_INITIAL_PASSWORD:-}
+      BOOTSTRAP_EXECUTIVES: ${BOOTSTRAP_EXECUTIVES:-false}
+      KEYCLOAK_EXECUTIVE_INITIAL_PASSWORD: ${KEYCLOAK_EXECUTIVE_INITIAL_PASSWORD:-}
+    command: ["python3", "/bootstrap.py"]
+
+  keycloak_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD obrigatoria}
+    volumes:
+      - keycloak_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: lab
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD obrigatoria}
+      GF_USERS_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: "Keycloak SSO"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: "grafana-internal"
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${KEYCLOAK_GRAFANA_CLIENT_SECRET:?KEYCLOAK_GRAFANA_CLIENT_SECRET obrigatoria}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: "openid profile email roles"
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_SERVER_ROOT_URL: "${PUBLIC_GRAFANA_URL:-http://127.0.0.1:3000}"
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: "${PUBLIC_AUTH_URL:-http://127.0.0.1:8085}/realms/mercadogo-internal/protocol/openid-connect/auth"
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: "http://keycloak:8080/realms/mercadogo-internal/protocol/openid-connect/token"
+      GF_AUTH_GENERIC_OAUTH_API_URL: "http://keycloak:8080/realms/mercadogo-internal/protocol/openid-connect/userinfo"
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "contains(realm_access.roles[*], 'admin') && 'Admin' || 'Viewer'"
+    volumes:
+      - ./monitoring/grafana/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./monitoring/grafana/mercadogo.json:/var/lib/grafana/dashboards/mercadogo.json:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    depends_on:
+      - keycloak
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/gen-public-targets.sh:/etc/prometheus/gen-public-targets.sh:ro
+      - prometheus_data:/prometheus
+    networks:
+      - default
+      - mon_internal
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    command: --config.file=/etc/blackbox/blackbox.yml
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    restart: unless-stopped
+
+  # V24b: recursos do servidor (disco, memória, CPU). Só na rede mon_internal (internal: true):
+  # sem porta publicada e sem saída; só o Prometheus o alcança.
+  node_exporter:
+    image: prom/node-exporter:v1.9.1
+    command:
+      - --path.rootfs=/host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    networks:
+      - mon_internal
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    command: --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      # 18/11: estado (alertas avisados, silêncios) em volume nomeado. Sem ele, o deploy e o backup diário
+      # recriam/param o contêiner, o Alertmanager esquece o que já avisou e nunca manda a resolução.
+      # Fica fora do backup (scripts/demo_backup.sh): é estado de curta duração.
+      - alertmanager_data:/alertmanager
+      # V241a: mesmo segredo do dashboard, lido por http_config.authorization.credentials_file.
+      - ./run/alert-webhook:/run/mercadogo/alert-webhook:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    restart: unless-stopped
+
+networks:
+  default: {}
+  purple_internal:
+    internal: true
+  purple_egress: {}
+  # Navegador isolado: nav_cdp (dashboard<->navegador) e nav_proxy (navegador<->saida) sem rota externa;
+  # só o proxy `saida` está também em nav_egress, que tem saída para a internet.
+  nav_cdp:
+    internal: true
+  nav_proxy:
+    internal: true
+  nav_egress: {}
+  # V24b: rede só de monitoramento (Prometheus <-> node_exporter), sem rota externa.
+  mon_internal:
+    internal: true
+
+volumes:
+  app_data:
+    name: mercadogo_sprint1_app_data
+  prometheus_data:
+    name: mercadogo_sprint1_prometheus_data
+  grafana_data:
+    name: mercadogo_sprint1_grafana_data
+  keycloak_data:
+    name: mercadogo_keycloak_data
+  keycloak_db_data:
+    name: mercadogo_keycloak_db_data
+  dashboard_db_data:
+    name: mercadogo_dashboard_db_data
+  alertmanager_data:
+    name: mercadogo_alertmanager_data
+  nav_sites:
+    name: mercadogo_nav_sites

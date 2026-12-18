@@ -1,0 +1,21 @@
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /dashboard ./cmd/dashboard
+
+FROM alpine:3.22
+RUN addgroup -S dashboard && adduser -S -G dashboard dashboard
+WORKDIR /app
+COPY --from=build /dashboard ./dashboard
+COPY public ./public
+COPY especialistas ./especialistas
+COPY governance ./governance
+# Inventário do feed de ameaças: dependências Go declaradas.
+COPY go.mod ./governance/stack/go.mod
+# IA3: pasta do arquivo de sites dos bots (volume compartilhado com o Squid; o volume herda o dono).
+RUN mkdir -p /run/mercadogo/nav-sites && chown dashboard:dashboard /run/mercadogo/nav-sites
+USER dashboard
+EXPOSE 8081
+CMD ["./dashboard"]

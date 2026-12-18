@@ -1,0 +1,112 @@
+services:
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    # A conexão não volta à partida lenta depois de alguns segundos parada: sem isso o
+    # painel (~50 KB) levava duas idas e voltas a mais (~0,7 s) após uma pausa. PERF-NET, 25/11.
+    sysctls:
+      net.ipv4.tcp_slow_start_after_idle: "0"
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?PUBLIC_IP obrigatoria}
+      ADMIN_IP: ${ADMIN_IP:-127.0.0.1}
+      TLS_CONFIG: ${TLS_CONFIG:-mercado.go.soc@gmail.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - dashboard
+      - app
+      - keycloak
+      - grafana
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 && nc -z 127.0.0.1 443 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  app:
+    ports: !reset []
+    environment:
+      PUBLIC_DASHBOARD_URL: https://${PUBLIC_IP}.sslip.io
+      PUBLIC_SHOP_URL: https://shop.${PUBLIC_IP}.sslip.io
+      PUBLIC_GRAFANA_URL: https://grafana.${PUBLIC_IP}.sslip.io
+      PUBLIC_AUTH_URL: https://auth.${PUBLIC_IP}.sslip.io
+      KEYCLOAK_PUBLIC_URL: https://auth.${PUBLIC_IP}.sslip.io
+      KEYCLOAK_REDIRECT_URI: https://shop.${PUBLIC_IP}.sslip.io/auth/admin/callback
+      DASHBOARD_PUBLIC_URL: https://${PUBLIC_IP}.sslip.io
+      SHOP_PUBLIC_URL: https://shop.${PUBLIC_IP}.sslip.io
+
+  dashboard:
+    ports: !reset []
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?PUBLIC_IP obrigatoria}
+      PUBLIC_DASHBOARD_URL: https://${PUBLIC_IP}.sslip.io
+      PUBLIC_SHOP_URL: https://shop.${PUBLIC_IP}.sslip.io
+      PUBLIC_GRAFANA_URL: https://grafana.${PUBLIC_IP}.sslip.io
+      PUBLIC_AUTH_URL: https://auth.${PUBLIC_IP}.sslip.io
+      KEYCLOAK_PUBLIC_URL: https://auth.${PUBLIC_IP}.sslip.io
+      KEYCLOAK_REDIRECT_URI: https://${PUBLIC_IP}.sslip.io/auth/callback
+      DASHBOARD_PUBLIC_URL: https://${PUBLIC_IP}.sslip.io
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL:-}
+
+  saida:
+    environment:
+      SHOP_HOST: shop.${PUBLIC_IP:?PUBLIC_IP obrigatoria}.sslip.io
+
+  dashboard_db:
+    ports: !reset []
+
+  keycloak:
+    command: start --import-realm
+    ports: !reset []
+    volumes:
+      - ./keycloak/themes:/opt/keycloak/themes:ro
+    environment:
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: "xforwarded"
+      KC_HOSTNAME: https://auth.${PUBLIC_IP}.sslip.io
+      KC_HOSTNAME_STRICT: "true"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HOSTNAME_STRICT_BACKCHANNEL: "false"
+      KC_CACHE: local
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e \"GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && cat <&3 | grep -q \"200 OK\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  keycloak_bootstrap:
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP}
+
+  keycloak_db:
+    ports: !reset []
+
+  grafana:
+    ports: !reset []
+    environment:
+      GF_SERVER_ROOT_URL: https://grafana.${PUBLIC_IP}.sslip.io
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://auth.${PUBLIC_IP}.sslip.io/realms/mercadogo-internal/protocol/openid-connect/auth
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+
+  prometheus:
+    ports: !reset []
+    # V24b: gera os alvos da verificação pelo endereço público a partir de PUBLIC_IP e inicia o Prometheus.
+    entrypoint: ["/bin/sh", "/etc/prometheus/gen-public-targets.sh"]
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?PUBLIC_IP obrigatoria}
+
+  alertmanager:
+    ports: !reset []
+
+volumes:
+  caddy_data:
+  caddy_config:
